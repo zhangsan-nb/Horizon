@@ -139,7 +139,7 @@ source configuration.
 
 **File**: `src/scrapers/reddit.py`
 
-Uses public, no-key Reddit endpoints. Subreddit listings and comments prefer `old.reddit.com` HTML because Reddit's unauthenticated JSON and RSS endpoints can intermittently block or fail:
+Anonymous access is best-effort. Subreddit listings try HTML, then JSON, then RSS if JSON is blocked. User listings try JSON, then HTML if blocked. A redirect to `/login` is not an empty listing, even if the login page returns HTTP 200. If the last fallback fails, the error includes the earlier attempts. Posts filtered out by age or score still count as a successful empty result.
 
 - `GET https://old.reddit.com/r/{subreddit}/{sort}/` — subreddit posts
 - `GET https://old.reddit.com/r/{subreddit}/comments/{post_id}/` — post comments
@@ -182,7 +182,7 @@ Subreddits and users are fetched sequentially. Comments are sorted by score, lim
 - `min_score` — minimum post score (subreddits only)
 - `category` — optional tag for balanced digest grouping; set per subreddit or per user entry
 
-**Rate limiting**: Detects HTTP 429 responses on JSON and RSS requests, reads the `Retry-After` header, waits, and retries once. Uses browser-like request headers for no-key public access.
+**Rate limiting**: Reddit JSON and RSS requests and Telegram channel requests retry once on HTTP 429. Horizon honors `Retry-After` up to 60 seconds per request (default: 5 seconds). If the server asks for a longer delay, Horizon skips that retry rather than sending it early. Telegram can still try its next endpoint.
 
 **Extracted data**: title, URL, author, score, upvote ratio, comment count, subreddit, flair, self-text in `content`, typed top comments in `comments`, and category.
 

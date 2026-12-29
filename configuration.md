@@ -469,7 +469,8 @@ Source entries also accept `profile`:
 
 An unknown profile ID is an error. For nested sources, set the field on the
 item-producing entry, such as an RSS feed, Reddit subreddit or user, Telegram
-channel, Bluesky user or keyword query, or OpenBB watchlist. See
+channel, Bluesky user or keyword query, Mastodon account or hashtag, or OpenBB
+watchlist. See
 [Source Routing](profiles.md#source-routing) for validation and fallback rules.
 
 ### GitHub
@@ -702,7 +703,64 @@ Bluesky scraping uses the unauthenticated ATProto AppView HTTP API, so no app pa
 - `sort` — keyword search order: `"latest"` (default) or `"top"`
 - `profile` — optional processing profile on the source, a user, or a query
 
-Results are limited to the current collection window. HTTP 429 responses wait for `Retry-After` (capped at 60 seconds) and retry once. A failing handle or query is reported without aborting the rest of the Bluesky fetch.
+Results are limited to the current collection window. HTTP 429 responses wait for `Retry-After` (delta-seconds or HTTP-date) up to 60 seconds and retry once. If the server asks for a longer delay, Horizon skips that retry rather than sending it early. A failing handle or query is reported without aborting the rest of the Bluesky fetch.
+
+### Mastodon
+
+Horizon uses the public Mastodon REST API without a login or app token. Some instances restrict anonymous access, especially to hashtag timelines. Account feeds use `GET /api/v1/accounts/lookup` then `GET /api/v1/accounts/{id}/statuses`. Hashtag timelines use `GET /api/v1/timelines/tag/{tag}`.
+
+`acct` accepts `@user@instance.tld`, `user@instance.tld`, or a local username with `instance` / `default_instance`. Instance values may include a scheme and trailing slashes (`https://mastodon.social/`) and are stored as hostnames. Within each profile route, the scraper keeps the first match for each instance and status ID. Cross-source URL deduplication runs separately.
+
+```json
+{
+  "sources": {
+    "mastodon": {
+      "enabled": true,
+      "default_instance": "mastodon.social",
+      "accounts": [
+        {
+          "acct": "@Gargron@mastodon.social",
+          "enabled": true,
+          "fetch_limit": 40,
+          "min_favourites": 0,
+          "exclude_replies": true,
+          "exclude_reblogs": true,
+          "profile": "tech-news"
+        }
+      ],
+      "hashtags": [
+        {
+          "tag": "opensource",
+          "local": false,
+          "fetch_limit": 40,
+          "min_favourites": 0,
+          "exclude_replies": true,
+          "language": "en",
+          "profile": "tech-news"
+        }
+      ]
+    }
+  }
+}
+```
+
+- `enabled` — enable or disable Mastodon fetching globally (default: `false`)
+- `default_instance` — hostname used when an account or hashtag omits `instance` (default: `mastodon.social`)
+- `accounts` — public accounts to monitor
+- `acct` — Mastodon address; a leading `@` is stripped. `user@instance` selects that instance. If `instance` names another server, the account is read through that server
+- `hashtags` — public hashtag timelines
+- `tag` — hashtag name; a leading `#` is stripped
+- `instance` — optional hostname for that account or hashtag (scheme and trailing slashes are stripped)
+- `local` — when `true`, hashtag results are limited to the selected instance
+- `fetch_limit` — statuses requested per account or hashtag (default: `40`, API cap `40`)
+- `min_favourites` — skip statuses with fewer favourites than this threshold (default: `0`)
+- `exclude_replies` — skip replies (defaults: `true`; also sent to the account statuses API)
+- `exclude_reblogs` — skip boosts on account feeds (default: `true`; also sent to the account statuses API)
+- `language` — optional case-insensitive match against `status.language`
+- `category` — optional tag for balanced digest grouping; set per account or hashtag
+- `profile` — optional processing profile on an account or hashtag
+
+Results are limited to the current collection window. HTTP 429 responses wait for `Retry-After` (delta-seconds or HTTP-date) up to 60 seconds and retry once. If the server asks for a longer delay, Horizon skips that retry rather than sending it early. A failing account or hashtag is reported without aborting the rest of the Mastodon fetch.
 
 ### OpenBB Financial News
 
@@ -1181,7 +1239,7 @@ With this layout, Horizon sends one interactive card containing the overview and
 
 Use `horizon-webhook` to preview or send a test notification without running the full pipeline:
 
-Dry-run previews remove URL query strings and redact token-bearing Discord and Slack webhook paths.
+Dry-run previews remove URL query strings and redact token-bearing Discord, Slack, and Feishu/Lark webhook paths.
 
 ```bash
 uv run horizon-webhook --dry-run

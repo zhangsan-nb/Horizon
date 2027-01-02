@@ -31,6 +31,27 @@ mkdir -p /etc/horizon
 cp data/config.example.json /etc/horizon/config.json
 ```
 
+## Run one profile
+
+Use the profile ID from `profile.json`, not its translated heading:
+
+```bash
+uv run horizon -p tech-news
+uv run horizon --profile tech-news --include-unrouted --hours 48
+```
+
+Horizon skips unrelated sources **before fetching**. A source pinned to
+`tech-news` is included, as is one with `["tech-news", "tech-blog"]` as its
+candidate list. Candidate lists still use normal AI routing: an item routed
+to `tech-blog` is dropped before scoring. Sources with no profile or with
+`"profile": "auto"` are skipped unless you pass `--include-unrouted`, which
+can add collection and classification costs.
+
+This mode writes `horizon-<date>-<profile>-<language>.md` under
+`<data-dir>/summaries/`, alongside the full briefing. It skips GitHub Pages,
+subscription checks and notifications (including failure notifications).
+Run without `--profile` for the usual full briefing and configured delivery.
+
 ## Interactive Wizard
 
 `horizon-wizard` asks about your interests and generates `data/config.json` from matched presets and, optionally, AI recommendations:
@@ -44,6 +65,11 @@ uv run horizon-wizard
 | `-d`, `--data-dir PATH` | `data` | Path to the data directory |
 | `-c`, `--config PATH` | `<data-dir>/config.json` | Path to config file |
 | `-l`, `--log-level LEVEL` | `WARNING` | Logging level (DEBUG/INFO/WARNING/ERROR/CRITICAL) |
+
+The wizard checks word boundaries for ASCII preset terms, including `C++` and `.NET`.
+For example, `REST` matches “REST APIs” but skips “interested”.
+Only the wizard lets three- and four-letter terms match a plural `s` or a version
+number, as in `LLMs` and `GPT4`. Exclusion filters do not expand these suffixes.
 
 ## Terminal Icons
 
@@ -139,7 +165,8 @@ locale can opt in to sharing its labels with regional variants by setting
 `"inherit_regions": true` alongside `"direction"` in its JSON file. This defaults
 to false. Arabic, French and Russian opt in. Only a two-letter or three-digit
 region qualifies. For example, `fr-CA` inherits French labels, while `ar-Latn`
-and `zh-TW` fall back to English. This affects fixed labels only. AI-generated
+and `zh-TW` fall back to English. This affects fixed labels and the profile names
+used as section headings. AI-generated
 content still follows the requested language.
 
 Label and profile name lookups ignore case and treat `_` and `-` alike. For example,
@@ -841,18 +868,62 @@ configuration. Each profile can use a different `threshold`; set it to `null` or
 omit that profile's settings to disable score filtering. See [Processing
 Profiles](profiles.md#filtering) and [Scoring](scoring.md).
 
-The runtime `collection` section controls the fetch window and contains only
-`time_window_hours`:
+The runtime `collection` section controls the fetch window and optional
+pre-scoring exclusions. Put rules for every profile in `collection.filters`
+and additional rules for one profile in `processing.profile_settings.<id>.filters`.
+Omitted or empty filters leave existing behavior unchanged.
 
 ```json
 {
   "collection": {
-    "time_window_hours": 24
+    "time_window_hours": 24,
+    "filters": {
+      "exclude_keywords": ["giveaway", "抽奖"],
+      "exclude_domains": ["spam.example"],
+      "exclude_authors": ["@promo"]
+    }
+  },
+  "processing": {
+    "profile_settings": {
+      "tech-news": {
+        "threshold": 7,
+        "filters": {"exclude_keywords": ["Bitcoin", "NFT"]}
+      }
+    }
   }
 }
 ```
 
 - `time_window_hours`: Fetch content from last N hours
+- `filters.exclude_keywords`: Drop items whose title or body contains any of
+  these keywords
+- `filters.exclude_domains`: Drop items whose URL host — or a string
+  `metadata.external_url` / `metadata.card_url` — is this domain or a subdomain.
+  Configured values are normalized (scheme, path, port, leading `www.` / `.`,
+  lowercase). `spam.com` matches `sub.spam.com` but not `notspam.com`
+- `filters.exclude_authors`: Drop items whose author matches exactly after
+  case-folding and stripping a leading `@`. For Bluesky and Mastodon, use the
+  display name or the handle, such as `@alice.example.com` or
+  `@alice@mastodon.social`
+
+Any matching rule excludes the item. A profile cannot override a global exclusion.
+In this example, a Bitcoin story can still appear in `finance-news`.
+
+- Global rules run on each fetched item **before** cross-source deduplication.
+  The same applies to profile rules when a source is pinned to one profile.
+  Muting one author leaves other authors' coverage of a shared link intact.
+- For `auto`, omitted routes and candidate lists, the profile is known only
+  **after** classification. Its rules check the merged title, content, primary
+  author and links. A match drops the whole story before scoring. Classification
+  can still cost tokens. Use global rules to remove a contributor before merging.
+
+Keywords ignore case. An ASCII keyword or phrase matches literally
+when neither adjacent character is an ASCII letter, digit, or underscore.
+For example, `ai` matches `AI-powered` and `新AI技術` but skips `said` and
+`email`. The same rule covers punctuation in keywords such as `c++` and
+`.net`. Keywords containing any non-ASCII character match as substrings.
+Unlike setup suggestions, excluding `GPT` does not exclude `GPT4`, and
+excluding `API` does not exclude `APIs`. List each variant you want to mute.
 
 The CLI dates each digest by the UTC day when collection starts, even if
 processing finishes after midnight. Runs that start on the same UTC day
